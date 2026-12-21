@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spin for tonight</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700;800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f1f0fb;--ink:#1d1b3a;--muted:#67658c;--card:#fff;--line:#dcd9f2;--accent:#ff4f86;--accent-ink:#fff}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.45 "DM Sans",system-ui,sans-serif;padding:20px 16px 64px}
+main{max-width:520px;margin:0 auto}
+h1{font:800 2rem/1.05 "Bricolage Grotesque",system-ui,sans-serif;margin:8px 0 18px;letter-spacing:-.02em}
+h2{font:700 1.1rem "Bricolage Grotesque",system-ui,sans-serif;margin:0 0 10px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:18px}
+.tab{border:1.5px solid var(--line);background:transparent;border-radius:999px;padding:7px 14px;font-weight:500}
+.tab[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.stage{position:relative;width:min(88vw,380px);margin:0 auto}
+.stage canvas{display:block;width:100%;height:auto;aspect-ratio:1}
+.pointer{position:absolute;left:50%;top:-6px;width:0;height:0;transform:translateX(-50%);
+  border-left:13px solid transparent;border-right:13px solid transparent;border-top:26px solid var(--ink);filter:drop-shadow(0 2px 0 var(--bg))}
+.spin{display:block;margin:20px auto 0;background:var(--accent);color:var(--accent-ink);border:0;border-radius:14px;
+  padding:14px 44px;font:800 1.25rem "Bricolage Grotesque",system-ui,sans-serif;box-shadow:0 4px 0 #b8265a}
+.spin:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 #b8265a}
+.spin:disabled{opacity:.45;cursor:not-allowed}
+.result{margin:20px 0 0;background:var(--ink);color:#fff;border-radius:16px;padding:16px 18px}
+.result[hidden]{display:none}
+.result small{color:#b9b6e6}
+.result strong{display:block;font:800 1.5rem/1.15 "Bricolage Grotesque",system-ui,sans-serif;margin:2px 0 12px;overflow-wrap:anywhere}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:1.5px solid currentColor;background:transparent;border-radius:10px;padding:8px 14px;font-weight:700}
+.btn.solid{background:#fff;color:var(--ink);border-color:#fff}
+section{margin-top:34px}
+ul{list-style:none;margin:14px 0 0;padding:0;background:var(--card);border-radius:14px;border:1.5px solid var(--line)}
+li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line)}
+li:first-child{border-top:0}
+li .t{flex:1;overflow-wrap:anywhere}
+li .c{color:var(--muted);font-size:.85rem}
+li.done .t{text-decoration:line-through;color:var(--muted)}
+.icon{border:0;background:transparent;border-radius:8px;padding:6px 9px;color:var(--muted);font-weight:700}
+.icon:hover{background:var(--bg);color:var(--ink)}
+.empty{color:var(--muted);padding:14px 4px}
+.note{color:var(--muted);font-size:.9rem;margin:8px 0 0}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.show{opacity:1}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1>What shall we do?</h1>
+  <div class="tabs" id="tabs" role="group" aria-label="Category"></div>
+
+  <div class="stage">
+    <div class="pointer" aria-hidden="true"></div>
+    <canvas id="wheel" role="img" aria-label="Spinning wheel of your ideas"></canvas>
+  </div>
+  <button class="spin" id="spin">Spin</button>
+
+  <div class="result" id="result" hidden aria-live="polite">
+    <small id="rcat"></small>
+    <strong id="rtext"></strong>
+    <div class="row">
+      <button class="btn solid" id="ragain">Spin again</button>
+    </div>
+  </div>
+
+  <section>
+    <h2>The list</h2>
+    <div class="row">
+      <a class="btn" id="edit" href="#" target="_blank" rel="noopener" hidden>Edit list on GitHub</a>
+      <button class="btn" id="refresh">Refresh</button>
+    </div>
+    <p class="note" id="status"></p>
+    <ul id="list"></ul>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+
+<script>
+const COLORS=['#ff4f86','#7b5cff','#13a0b8','#e8761a','#2e9e6b','#c93fa0'];
+const CATS=['Movies','Restaurants'];
+let items=[],tab='Movies',rot=-Math.PI/2,spinning=false;
+
+const $=id=>document.getElementById(id);
+const canvas=$('wheel'),ctx=canvas.getContext('2d');
+
+function catFor(name){
+  if(/film|movie|cinema/i.test(name))return 'Movies';
+  if(/restaurant|food|eat|dinner|dining/i.test(name))return 'Restaurants';
+  return null;
+}
+
+function parse(text){
+  const out=[];let cat='Movies';
+  text.split(/\r?\n/).forEach(raw=>{
+    const l=raw.trim();if(!l)return;
+    const h=l.match(/^#+\s*(.+)$/);
+    if(h){cat=catFor(h[1]);return}
+    if(!cat)return;
+    const d=l.match(/^x\s+(.+)$/i);
+    out.push({text:(d?d[1]:l).slice(0,80),cat,done:!!d});
+  });
+  return out;
+}
+
+async function loadList(){
+  $('status').textContent='Loading…';
+  try{
+    const r=await fetch('list.txt?'+Date.now(),{cache:'no-store'});
+    if(!r.ok)throw new Error(r.status);
+    items=parse(await r.text());
+    $('status').textContent=items.length?'Put x before an item in list.txt to tick it off. Changes show up a minute or two after you save.':'list.txt is empty. Add some ideas under # Movies and # Restaurants.';
+  }catch(e){
+    items=[];
+    $('status').textContent='Could not load list.txt. Check it sits next to index.html in your repo, and open the site through its web address rather than as a local file.';
+  }
+  $('result').hidden=true;renderAll();
+}
+
+const pool=()=>items.filter(i=>!i.done&&i.cat===tab);
+
+function renderTabs(){
+  const box=$('tabs');box.textContent='';
+  CATS.forEach(c=>{
+    const b=document.createElement('button');b.className='tab';b.textContent=c;
+    b.setAttribute('aria-pressed',String(tab===c));
+    b.onclick=()=>{if(spinning)return;tab=c;$('result').hidden=true;renderAll()};
+    box.appendChild(b);
+  });
+}
+
+function renderList(){
+  const ul=$('list');ul.textContent='';
+  const shown=items.filter(i=>i.cat===tab);
+  if(!shown.length){const p=document.createElement('li');p.className='empty';p.textContent='Nothing here yet. Add some under # '+tab+' in list.txt.';ul.appendChild(p);return}
+  shown.slice().sort((a,b)=>a.done-b.done).forEach(i=>{
+    const li=document.createElement('li');if(i.done)li.className='done';
+    const t=document.createElement('span');t.className='t';t.textContent=i.text;
+    li.append(t);ul.appendChild(li);
+  });
+}
+
+function size(){
+  const w=canvas.getBoundingClientRect().width||340,r=window.devicePixelRatio||1;
+  canvas.width=canvas.height=Math.round(w*r);draw();
+}
+
+function draw(){
+  const W=canvas.width,R=W/2-4,p=pool(),n=p.length;
+  ctx.clearRect(0,0,W,W);ctx.save();ctx.translate(W/2,W/2);
+  if(!n){
+    ctx.beginPath();ctx.arc(0,0,R,0,7);ctx.fillStyle='#e4e2f6';ctx.fill();
+    ctx.fillStyle='#67658c';ctx.textAlign='center';ctx.font='500 '+W*.05+'px "DM Sans",sans-serif';
+    ctx.fillText('Nothing to spin yet',0,0);ctx.restore();return;
+  }
+  const a=2*Math.PI/n;
+  p.forEach((it,i)=>{
+    let ci=i%COLORS.length;if(n>1&&i===n-1&&ci===0)ci=2;
+    ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,R,rot+i*a,rot+(i+1)*a);ctx.closePath();
+    ctx.fillStyle=COLORS[ci];ctx.fill();
+    if(n>1){ctx.lineWidth=W*.006;ctx.strokeStyle='#fff';ctx.stroke()}
+    ctx.save();ctx.rotate(rot+(i+.5)*a);ctx.textAlign='right';ctx.textBaseline='middle';ctx.fillStyle='#fff';
+    const fs=Math.max(W*.034,Math.min(W*.06,R*Math.sin(Math.min(a/2,1.2))*.9));
+    ctx.font='700 '+fs+'px "DM Sans",sans-serif';
+    let s=it.text,max=R*.68;
+    while(s.length>3&&ctx.measureText(s).width>max)s=s.slice(0,-2);
+    if(s!==it.text)s=s.trimEnd()+'…';
+    ctx.fillText(s,R-W*.045,0);ctx.restore();
+  });
+  ctx.beginPath();ctx.arc(0,0,W*.05,0,7);ctx.fillStyle='#fff';ctx.fill();
+  ctx.restore();
+}
+
+function renderAll(){
+  renderTabs();renderList();draw();
+  $('spin').disabled=spinning||pool().length<2;
+}
+
+function spin(){
+  const p=pool();if(spinning||p.length<2)return;
+  spinning=true;$('result').hidden=true;$('spin').disabled=true;
+  const n=p.length,a=2*Math.PI/n,pick=Math.floor(Math.random()*n);
+  const target=-Math.PI/2-(pick+.5)*a+(Math.random()-.5)*a*.7;
+  const TAU=2*Math.PI,mod=x=>((x%TAU)+TAU)%TAU;
+  const from=rot,delta=mod(target-from)+TAU*(5+Math.floor(Math.random()*3));
+  const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const dur=reduce?600:4800,t0=performance.now();
+  (function frame(now){
+    const k=Math.min(1,(now-t0)/dur),e=1-Math.pow(1-k,4);
+    rot=from+delta*e;draw();
+    if(k<1)requestAnimationFrame(frame);else{
+      spinning=false;
+      $('rcat').textContent=p[pick].cat;$('rtext').textContent=p[pick].text;
+      $('result').hidden=false;renderAll();
+    }
+  })(t0);
+}
+
+function editUrl(){
+  const m=location.hostname.match(/^(.+)\.github\.io$/i);if(!m)return null;
+  const seg=location.pathname.split('/').filter(Boolean)[0];
+  const repo=(!seg||/\.html?$/i.test(seg))?location.hostname:seg;
+  return 'https://github.com/'+m[1]+'/'+repo+'/edit/main/list.txt';
+}
+
+$('spin').onclick=spin;
+$('ragain').onclick=spin;
+$('refresh').onclick=loadList;
+const eu=editUrl();if(eu){$('edit').href=eu;$('edit').hidden=false}
+loadList();size();
+addEventListener('resize',size);
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(draw);
+</script>
+</body>
+</html>
